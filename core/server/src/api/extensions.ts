@@ -5,6 +5,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import express, { type Router } from "express";
 import { piSettingsPath, readPiSettings, updatePiSettings } from "../pi-settings.js";
+import { eagerWebAccess } from "../web-access.js";
 import { extensionStash, installNotes, setExtensionStash } from "../db.js";
 import { dataOwner } from "../extension-data.js";
 import { isFiltered, isSwitchedOff, setPackageEnabled, sourceOf } from "../extension-switch.js";
@@ -423,6 +424,13 @@ export const extensionsRevision = (): string => installed && digest([installed, 
  */
 export async function syncExtensionServers(): Promise<void> {
   const found = await halves();
+  // pi-web-access's tools as the portal's marks say (see web-access.ts), by the version pi has installed. Its failure is
+  // no reason for the server halves to stay as they were.
+  try {
+    eagerWebAccess(await listInstalledPackages().catch(() => undefined));
+  } catch (e) {
+    console.error("[portal] pi-web-access: its tools could not be made eager:", e);
+  }
   await syncServerHalves(found.servers);
   // The packages too: one with nothing for the pages (a pi half, skills, prompts) is still listed in Settings.
   installed = digest([readPiSettings().packages ?? null, found]);
@@ -634,11 +642,7 @@ export function extensionsRouter(): Router {
           } catch {
             // metadata is a nicety; keep going without it
           }
-          // The MCP adapter keeps its settings in mcp.json, not pi's
-          // settings.json. The key scanner finds them all the same, and a form
-          // built from them would write keys the adapter never reads — so it
-          // gets no config page here. Settings → MCP edits the real file.
-          const keys = info.name === "pi-mcp-adapter" ? [] : settingKeysOf(pkg.path, /^(npm|git):/.test(pkg.spec));
+          const keys = settingKeysOf(pkg.path, /^(npm|git):/.test(pkg.spec));
           for (const key of keys) {
             info.settings.push({
               key,

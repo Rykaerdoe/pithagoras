@@ -238,8 +238,8 @@ reaching your personal mail.
 
 ## Beside a chat and in voice mode
 
-While the browser's container runs, and the portal is on HTTPS, a chat's header
-has a **Browser** button: the browser in a panel beside the conversation, black
+While the browser's container runs, and the portal is on HTTPS, a chat's
+[panel drawer](/guide/files#panels) has **Browser**: the browser in a panel beside the conversation, black
 from edge to edge, with **Fullscreen** in its head. It docks, floats and is
 resized as every panel is (see [Files](/guide/files#panels)), and other pages
 open it by its name, `browser`.
@@ -407,7 +407,7 @@ The agent is then told it has these tools, and finds and calls them through the
 `tool_search` tool, so a chat that never opens a page carries none of their schemas. A lazy tool is still on
 like any other: a call is held to the allowlist and the other rules exactly as a direct one, and a
 switch that turns the browser off for a chat turns it off here too. This is for Browser's tools;
-a browser attached as an MCP server is lazy or not by that server's own "Register tools directly". See [Lazy tools](/guide/extensions#lazy-tools).
+a browser attached as an MCP server is a group like any other, lazy, direct or auto as it is marked. See [Lazy tools](/guide/extensions#lazy-tools).
 :::
 
 Deliberately **not** gated on who is speaking. The agent has its own accounts and

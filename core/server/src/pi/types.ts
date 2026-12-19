@@ -32,16 +32,18 @@ export interface PiStats {
 export interface PiTool {
   name: string;
   description?: string;
-  /** The package or file that registered it, for grouping. */
+  /** The package, file or MCP server that registered it, for grouping. */
   source: string;
   /** The entry in pi's settings that brought it, where a package of the user's did. */
   package?: string;
+  /** The file of the extension that registered it (pi's `sourceInfo.path`), which tells two extensions of one name apart (see forgetGoneTools). */
+  origin?: string;
   /** One of the portal's own, from an inline extension: no file or package of anyone's has a path like that, so it is not mistaken for an extension's of the same name. */
   inline?: true;
   /** Offered to scripts only (pi's `codemode` and `deferred` exposure): never in what the model is offered, so it has no lazy mark to give. */
   scriptsOnly?: true;
-  /** An MCP server's tool listed from the adapter's cache, its server not started until the tool is first used. */
-  cached?: true;
+  /** The MCP server that brought it, by the name it is configured under: `source` is the same. */
+  mcp?: string;
   /** Registered with `offByDefault: true`: off in every chat until somebody switches it on. */
   offByDefault?: true;
   /** The parameters that hold the files it is approved for, as its definition declares them (see declaredFiles in guard.ts). */
@@ -184,6 +186,15 @@ export interface PiClient extends EventEmitter {
    * Optional: an executor that cannot ask pi leaves it out.
    */
   getTools?(): Promise<PiTool[]>;
+  /**
+   * The names of every tool pi has registered in this session, active or not, and what it loaded (an extension that
+   * registered none among them), by the names of the sources and by the extensions' files: what an extension it loaded does
+   * not register any more is gone (forgetGoneTools).
+   * Optional: an executor that cannot ask pi leaves it out, and nothing is forgotten on its word.
+   */
+  registered?(): { names: string[]; sources: string[]; origins: string[] } | undefined;
+  /** The MCP servers pi was given for this chat, by the namespace of their tools. */
+  readonly mcpServers?: ReadonlyMap<string, string>;
   /** Switch tools off by name. Everything not named is on. */
   setToolsOff?(names: string[]): Promise<void>;
   /**

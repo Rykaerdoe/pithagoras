@@ -18,7 +18,9 @@ import { freePort, inProcessHome } from "./server-harness.mjs";
 // src/schema-version.ts (once for the release, not once for each change),
 // pin the new version and fingerprint here, and have an upgrade test for what
 // changed (below) that starts from a database made before it.
-const PINNED = { version: 16, fingerprint: "a62e9d26db4cbd874add924a1ccb9f5a32d4a5cd20aa0ebb002d66ff4a3d2785" };
+const PINNED = { version: 16, fingerprint: "883e02458ea38ea3ed30a993b1c3c14e1cc53d88406409b15cdcc7f2a465ed3c" };
+/** The schema 16 had before a routine could set a limit of its own on a run: a portal built from it is at version 16, and gets the column when it starts. */
+const V16_WITHOUT_ROUTINE_TIMEOUT = "a62e9d26db4cbd874add924a1ccb9f5a32d4a5cd20aa0ebb002d66ff4a3d2785";
 /** The schema 16 had before a chat froze what is lazy in it, and a mode or an agent could keep tools in the model's list: a portal built from it is at version 16, and gets the columns when it starts. */
 const V16_WITHOUT_LAZY_HEAD = "4881a2f81ac22f97f43990ab83a069821ebf03e86ec21bb7c9603d5a7bc4a0db";
 /** The schema 16 had before a mode could set a temperature: a portal built from it is at version 16, and gets the column when it starts. */
@@ -43,10 +45,17 @@ const home = inProcessHome("pithagoras-schema-");
 const { SCHEMA_VERSION } = await import("../dist/schema-version.js");
 const { getDb } = await import("../dist/db.js");
 
-/** A database of the schema 16 had before a chat froze its lazy tools, at `file`, open: a fresh one without those columns. */
-function freshWithoutLazyHead(file) {
+/** A database of the schema 16 had before a routine could set a limit of its own on a run, at `file`, open: a fresh one without that column. */
+function freshWithoutRoutineTimeout(file) {
   getDb().exec(`VACUUM INTO '${file}'`);
   const d = new Database(file);
+  d.exec("ALTER TABLE routines DROP COLUMN timeout_min");
+  return d;
+}
+
+/** A database of the schema 16 had before a chat froze its lazy tools, at `file`, open: one without a routine's limit, and without those columns. */
+function freshWithoutLazyHead(file) {
+  const d = freshWithoutRoutineTimeout(file);
   d.exec("ALTER TABLE sessions DROP COLUMN lazy_head; ALTER TABLE chat_modes DROP COLUMN keep_direct; ALTER TABLE agent_tools DROP COLUMN keep_direct");
   return d;
 }
@@ -1657,6 +1666,66 @@ test("a database of version 15, or of 14, is backed up and given chats nobody at
   }
 });
 
+// A portal at v0.2.0 (schema 11) that used the subagent tool, as v0.2.0 kept it: its settings in pi's settings.json, and
+// what each chat said its subagents run on in the database, beside chats of each kind, one in Code mode. One start takes
+// it through every step of 0.3.0 (12 to 16) with one backup, portal-v11-….db, and leaves both for the extension at their
+// schemas; what the extension does with them is in extensions/subagent/test/upgrade.test.mts.
+test("a portal at v0.2.0 that used the subagent tool is brought to this version in one start, with one backup, both of the subagent's hand-offs, and its chats kept as they were", async () => {
+  const dir = path.join(home, "everything-from-v11");
+  mkdirSync(dir, { recursive: true });
+  const d = freshAt12(path.join(dir, "portal.db"));
+  d.pragma("user_version = 11");
+  assert.equal(schemaFingerprint(d), V11_FINGERPRINT, "the schema of v0.2.0");
+  const chat = d.prepare("INSERT INTO sessions (id, title, workspace, kind, channel_slug, mode, pinned) VALUES (?, ?, ?, ?, ?, ?, ?)");
+  chat.run("c1", "Kites", "/w/site", "task", null, "code", 1);
+  chat.run("c2", "On the Agent page", "/w/home", "agent", "browser", null, 0);
+  chat.run("c3", "Notes", "/w/notes", "task", null, null, 0);
+  const said = d.prepare("INSERT INTO settings (key, value) VALUES (?, ?)");
+  said.run("subagent_model:c1", "provider-a/model-b");
+  said.run("subagent_model:c2", "auto");
+  said.run("subagent_model:c3", "");
+  d.close();
+  assert.deepEqual(upgradeCheck(path.join(dir, "portal.db")), { needed: true, from: 11 });
+
+  const others = { packages: ["../../extensions/subagent"], defaultProvider: "provider-a" };
+  const subagent = { subagentMode: "background", subagentMaxParallel: 3, subagentModel: "provider-a/model-c" };
+  await withPiSettings(JSON.stringify({ ...others, ...subagent }), async (file) => {
+    assert.match(await upgraded(dir), new RegExp(`upgrading the database from version 11 to ${SCHEMA_VERSION}`));
+    assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), others, "the subagent's settings are out of pi's file, the rest kept");
+    assert.deepEqual(JSON.parse(readFileSync(`${file}.bak`, "utf8")), { ...others, ...subagent }, "and pi's file as it was is beside it");
+  });
+
+  const backups = backupsIn(path.join(dir, "backups"));
+  assert.equal(backups.length, 1, "one backup");
+  assert.match(path.basename(backups[0]), /^portal-v11-\d{8}-\d{6}\.db$/);
+  const now = new Database(path.join(dir, "portal.db"), { readonly: true });
+  try {
+    assert.deepEqual([now.pragma("user_version", { simple: true }), schemaFingerprint(now)], [SCHEMA_VERSION, PINNED.fingerprint]);
+    assert.deepEqual(now.prepare("SELECT id, kind, mode, pinned, parent_id, listed, creator, unattended, tools_from FROM sessions ORDER BY id").all(), [
+      { id: "c1", kind: "task", mode: "code", pinned: 1, parent_id: null, listed: 1, creator: null, unattended: 0, tools_from: null },
+      { id: "c2", kind: "agent", mode: null, pinned: 0, parent_id: null, listed: 1, creator: null, unattended: 0, tools_from: null },
+      { id: "c3", kind: "task", mode: null, pinned: 0, parent_id: null, listed: 1, creator: null, unattended: 0, tools_from: null },
+    ]);
+    assert.deepEqual(now.prepare("SELECT key FROM settings WHERE key LIKE 'subagent%'").all(), [], "what the chats said is out of the database");
+    const indexes = now.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name IN ('idx_sessions_parent', 'idx_events_questions') ORDER BY name").all();
+    assert.deepEqual(indexes.map((row) => row.name), ["idx_events_questions", "idx_sessions_parent"]);
+  } finally {
+    now.close();
+  }
+
+  assert.deepEqual(leftAt(dir), ["subagent", "subagent-chats"], "both hand-offs, and nothing half done beside them");
+  const left = (handoff, name) => path.join(dir, "handoff", handoff, name);
+  const about = (handoff) => {
+    const { made: _made, ...rest } = JSON.parse(readFileSync(left(handoff, "handoff.json"), "utf8"));
+    return rest;
+  };
+  assert.deepEqual(about("subagent"), { format: 1, name: "subagent", schema: 12 });
+  assert.deepEqual(JSON.parse(readFileSync(left("subagent", "settings.json"), "utf8")), subagent);
+  assert.deepEqual(about("subagent-chats"), { format: 1, name: "subagent-chats", schema: 14 });
+  // The chat that went back to the default ("") said nothing.
+  assert.deepEqual(JSON.parse(readFileSync(left("subagent-chats", "models.json"), "utf8")), { c1: "provider-a/model-b", c2: "auto" });
+});
+
 test("a portal built before a mode could set a temperature, already at version 16, gets the column when it starts, its modes kept", async () => {
   const dir = path.join(home, "temperature-at-16");
   mkdirSync(dir, { recursive: true });
@@ -1819,4 +1888,25 @@ test("a data folder of v0.1.0 that used every part is brought to this version in
     whisperUrl: OWN.whisper, sttModel: "", breezeUrl: OWN.speech, runtime: "kokoro", dictationUrl: null, dictationModel: null, language: "en", kokoroVoice: "af_heart",
   });
   assert.deepEqual(understoryLeft(dir, "settings.json"), UNDERSTORY_KEPT);
+});
+
+test("a portal built before a routine could set a limit of its own on a run, already at version 16, gets the column when it starts, each routine on the default", async () => {
+  const dir = path.join(home, "routine-timeout-at-16");
+  mkdirSync(dir, { recursive: true });
+  const d = freshWithoutRoutineTimeout(path.join(dir, "portal.db"));
+  d.pragma("user_version = 16");
+  assert.equal(schemaFingerprint(d), V16_WITHOUT_ROUTINE_TIMEOUT, "the schema 16 had before");
+  d.prepare("INSERT INTO routines (id, slug, name, schedule, instructions) VALUES ('r1', 'nightly', 'Nightly build', '@daily', 'build it')").run();
+  d.close();
+  // Not an upgrade: the version is the one pinned, so nothing is backed up, and migrate() adds the column at the start.
+  assert.deepEqual(upgradeCheck(path.join(dir, "portal.db")), { needed: false, from: 16 });
+  await upgraded(dir);
+  assert.equal(existsSync(path.join(dir, "backups")), false);
+  const now = new Database(path.join(dir, "portal.db"), { readonly: true });
+  try {
+    assert.equal(schemaFingerprint(now), PINNED.fingerprint);
+    assert.deepEqual(now.prepare("SELECT slug, timeout_min FROM routines").all(), [{ slug: "nightly", timeout_min: null }]);
+  } finally {
+    now.close();
+  }
 });

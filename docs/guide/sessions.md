@@ -37,6 +37,22 @@ the message comes back as not sent, rather than being answered seconds later. In
 the task by default, and its settings have a switch to add it to the running task
 instead.
 
+### The agent's steps
+
+What the agent does between the things it says, its reasoning and its tool
+calls, is folded into one group for each stretch of work. A folded group is a
+line that says how many steps there are and how many calls failed. While the
+agent is working on it, its newest step shows under that line, and changes as
+the agent works; once the agent says something after it, or stops, only the
+line is left. Click the line to see every step in the order they came, and
+again to fold them. A group stays open or folded as you left it while the agent
+adds to it. What the agent says is not folded, and neither is a call that shows
+you something: a picture or clip it made, a card an extension marks as one for
+you to see, or a result the guard flagged and asks you about. Each of those
+ends the group before it. Other extensions' cards, such as one that says what
+the agent did to a document or a board, are steps like any other: open the group
+to see them.
+
 ## The message box
 
 What you have typed and not sent stays with its chat. Switching to another chat
@@ -105,8 +121,7 @@ checked. Choose before the first message: from then on the chat keeps it.
   them. Every tool that is on in the chat is in a script's reach. Lazy marks do
   not apply here, since nothing is offered one by one anyway: a script finds the
   tools that do not fit in the description with `searchTools`, and the `tool_search`
-  tool is not offered. An MCP server whose tools are not registered one by one
-  stays behind the adapter's `mcp` tool, which a script calls like any other.
+  tool is not offered. An MCP server's tools are in a script's reach like any other's.
   A script has no time limit; **Stop** ends it. The
   [guard](/guide/security#marking-untrusted-output) holds each call a script
   makes as it holds the model's own. In the chat's tools, `codemode` is on and
@@ -333,6 +348,12 @@ error so you can retry or dismiss it. A timeout or cancellation resolves the
 original question; it does not cancel a newer question that has replaced it.
 
 ## Sent messages
+
+Your messages are shown as you typed them, line breaks and all, except for
+code: text in backticks (`` `npm test` ``) is shown as code, and a block fenced
+with three backticks, or three tildes, is shown as the agent's code blocks are,
+with its language and a copy button. A long word, such as an address, breaks to
+fit the message.
 
 Hovering one of your messages gives it these actions:
 
@@ -731,6 +752,40 @@ pi's file for the chat (`/data/sessions/<id>`, see
 [Deploying](/guide/deploying#volumes)) is what the agent remembers. When it is
 gone, the chat still shows its transcript, but the agent starts over, and a
 notice in the chat says so.
+
+## Looking back at old chats
+
+The agent can look back at its own old chats: **chat_list** shows them, newest
+first, with their id, title, kind, message count and last update; **chat_read**
+gives one of them as an account — the user's and the agent's words, a line per
+tool call, the summaries where it was compacted — whole or in a slice by message
+range; **chat_search** finds words across all of them, case-insensitively, each
+match with the chat it is in, the message it is in and a snippet of what is
+around it. The way to work is to search first and read the range the match
+names, so a long chat is read in slices, not whole. Each line of a read begins
+with the index of its message, and a read is capped at 50 KB: where it is cut,
+it says after which message and which `from` to go on with. What it reads is the
+conversation: a tool's result is what the work read, not what the chat said,
+and it is not in the account or in the search.
+
+An image in a chat is a line of its own: a read saves it to a file the agent
+can open, and the search lists the messages with images, with the file to open
+them. And where the words do not carry the answer, the search takes a question
+instead of words: with a prompt and the chat's id, the chat's own model reads
+the transcript — the summaries always, the newest messages until its context
+window is spent — and answers it, citing the message it bases its answer on.
+
+The tools work on the files, not on a context window: a chat that never
+compacts, because its model holds a billion tokens, is read the same way, and
+what a read or a search hands back is capped, not the chat.
+
+The reach is the agent's own: the chats in its home and in its projects, and in
+the projects linked to it, and nothing else — a chat of another agent's is not
+found, whatever its id, and a chat of a project no agent is linked to is no
+agent's. What the list, read and search hand back is often other people's
+words — a channel's conversation is whoever wrote it, and its title is a remote
+group's name — so it is held as [outside content](/guide/security#marking-untrusted-output): the agent
+reads it as data, not as instructions.
 
 ## The tab
 

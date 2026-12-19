@@ -12,6 +12,7 @@ const { lazyHintOf } = await import("../core/server/src/lazy-head.ts");
 const { askPrimaryTool } = await import("../core/server/src/pi/ask-primary.ts");
 const { askQuestionTool } = await import("../core/server/src/pi/ask-question.ts");
 const { heartbeatTool } = await import("../core/server/src/pi/heartbeat-tool.ts");
+const { chatTools } = await import("../core/server/src/pi/chat-tools.ts");
 const { reportTool } = await import("../core/server/src/pi/report-tool.ts");
 const { routineTools } = await import("../core/server/src/pi/routine-tools.ts");
 const { default: subagentTool } = await import("../extensions/subagent/src/pi.ts");
@@ -24,6 +25,7 @@ interface Registered {
   parameters: any;
   promptSnippet?: string;
   promptGuidelines?: string[];
+  prepareArguments?: (args: unknown) => Record<string, unknown>;
 }
 
 /** What an extension is given of pi, to register its tools in. */
@@ -49,6 +51,7 @@ load(new ToolSearch(head).extension, all);
 load(askPrimaryTool("s"), all);
 load(askQuestionTool(), all);
 load(heartbeatTool("a", "s"), all);
+load(chatTools("a", "s"), all);
 load(reportTool(null), all);
 load(routineTools("s"), all);
 // What the subagent tool is given of the portal: none of it is asked for as the tool is registered.
@@ -71,9 +74,13 @@ const AGREED: Record<string, number> = {
   ask_question: 393,
   activity_note: 131,
   report: 88,
+  chat_list: 54,
+  chat_read: 168,
+  chat_search: 244,
   routines_list: 43,
-  routine_create: 209,
-  routine_update: 142,
+  // Each takes a routine's own run time limit (timeoutMin), 33 tokens, since the review.
+  routine_create: 242,
+  routine_update: 175,
   routine_run: 41,
   subagent: 118,
   "subagent#background": 150,
@@ -100,10 +107,10 @@ test("every tool of the portal's own is within the length agreed for it", () => 
 test("all of them together stay near the length agreed", () => {
   // The review measured 6,880 tokens for these texts and proposed 4,550, of which the 988 of the picture and video tools are
   // the Media extension's now, and the 1,426 of the browser tools and their rules the Browser extension's; the rules are
-  // counted once, as pi prints each once.
+  // counted once, as pi prints each once. The 466 of the chat tools (#376) came with them.
   const rules = new Set(all.flatMap((tool) => (tool.promptGuidelines ?? []).map((line) => line.trim())));
   const total = all.reduce((sum, tool) => sum + cost(tool), 0) + [...rules].reduce((sum, line) => sum + tokens(`- ${line}`), 0);
-  assert.ok(total <= 2286, `${total} tokens, where 2,136 were agreed`);
+  assert.ok(total <= 2752, `${total} tokens, where 2,416 were agreed`);
 });
 
 test("a tool's snippet does not begin with its own name again, as pi lists it as `- name: snippet`", () => {
@@ -116,13 +123,18 @@ test("a tool's snippet does not begin with its own name again, as pi lists it as
 test("a value outside the list of an enum is refused before the tool runs, as it was with a union of constants", async () => {
   const { validateToolArguments } = await piDependency("@earendil-works/pi-ai");
   const find = (name: string) => all.find((tool) => tool.name === name)!;
-  const check = (name: string, args: Record<string, unknown>) =>
-    validateToolArguments(find(name), { type: "toolCall", id: "1", name, arguments: args });
+  // Prepared first, as pi's agent loop prepares a call before it checks it.
+  const check = (name: string, args: Record<string, unknown>) => {
+    const tool = find(name);
+    return validateToolArguments(tool, { type: "toolCall", id: "1", name, arguments: tool.prepareArguments ? tool.prepareArguments(args) : args });
+  };
   const refused = (name: string, args: Record<string, unknown>) => assert.throws(() => check(name, args), /Validation failed/, `${name} ${JSON.stringify(args)}`);
 
   assert.equal(check("tool_search", { action: "describe", name: "x" }).action, "describe");
   // Not refused by pi's check: its failure text prints every argument, which no result hook sees. execute refuses it instead.
   assert.equal(check("tool_search", { action: "destroy", query: "x" }).action, "destroy");
+  // Nor a call that leaves out the name the schema requires: it is an empty one, which execute refuses.
+  assert.equal(check("tool_search", { action: "call", args: { id: "x" } }).name, "");
   assert.equal(check("ask_question", { questions: [{ question: "Q?", kind: "ranking", options: ["a", "b"] }] }).questions[0].kind, "ranking");
   refused("ask_question", { questions: [{ question: "Q?", kind: "sorting" }] });
 });

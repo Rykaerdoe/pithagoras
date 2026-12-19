@@ -77,7 +77,7 @@ export default function (portal) {
 ```
 
 Install it in **Settings → Extensions → Discover → Install by name** by its path
-(`/absolute/path/to/hello`). A **Hello** button appears in every chat's header.
+(`/absolute/path/to/hello`). **Hello** appears in every chat's panel drawer, the **+** in its header.
 Open it, ask the agent to run something, and the command and its output appear
 in your panel as they happen.
 
@@ -203,7 +203,7 @@ await buildExtension({ dir: import.meta.dirname });
   "pi": {},
   "pithagoras": { "client": "./web/client.js", "style": "./web/client.css" },
   "scripts": { "build": "node build.mjs" },
-  "devDependencies": { "@pithagoras/extension-api": "^0.2.0", "esbuild": "*" }
+  "devDependencies": { "@pithagoras/extension-api": "^0.3.0", "esbuild": "*" }
 }
 ```
 
@@ -361,12 +361,13 @@ puts it before entries with a higher one, or none.
 | Slot | Where | Entry | The component is given |
 | --- | --- | --- | --- |
 | `chat.panel` | Beside the conversation, docked, floated and sized like Files and Git | `title`, `icon?`, `header?`, `actions?`, `useButton?`, `name?`, `bleed?` | `chat`, `channel`, `panels`, `close()`, `panel` |
-| `chat.header.action` | The chat's header, before the panels' buttons | | `chat`, `channel`, `panels` |
-| `chat.tool` | A call of one tool in the conversation, in place of the portal's card | `tool` (its name), `tile?` (drawn small on its card in voice mode), `describe?` (what that card says of it) | `chat`, `channel`, `panels`, `call`, `card` |
+| `chat.header.action` | The chat's header, before the button of its panel drawer | | `chat`, `channel`, `panels` |
+| `chat.tool` | A call of one tool in the conversation, in place of the portal's card | `tool` (its name), `tile?` (drawn small on its card in voice mode), `describe?` (what that card says of it), `shows?` (each call stands on its own, not folded with the agent's other steps) | `chat`, `channel`, `panels`, `call`, `card` |
 | `chat.tool.action` | On the portal's card of a call, under what it returned, when the card is opened; with `head`, beside the card's head, folded or not | `tool?` (a name or a pattern; every call without it), `head?` | `call`, `cut`, `panels` |
 | `chat.composer.above` | Above the message box | | `chat`, `channel`, `panels` |
 | `chat.tray` | The running tray above the message box, before the chat's jobs and statuses: chips for what you have going in the chat | | `chat`, `channel`, `panels` |
 | `chat.model.menu` | A row in the chat's model menu, under the models | | `chat`, `models` (those the menu lists, each `{ provider, id, name? }`) |
+| `chat.effort.menu` | A row at the bottom of the chat's effort menu, under the thinking level | `mark?` (drawn just after the effort pill, given `chat`) | `chat` |
 | `chat.overlay` | Over the chat, placed by you | | `chat`, `channel`, `panels` |
 | `chat.background` | Nowhere: there while the chat is on screen, drawing nothing | | `chat`, `channel`, `panels` |
 | `voice.window` | A window in voice mode, placed and sized like the portal's own | `title`, `icon?`, `place?`, `maximizable?`, `keepLoaded?`, `useAutoOpen?`, `useButton?`, `opensFor?`, `describe?` | `chat`, `channel`, `panels`, `close()`, `opened`, `maximized`, `maximize()`, `restore()` |
@@ -396,7 +397,7 @@ portal.slots.register("chat.panel", {
   header: NotesTabs,
   // In the panel's head, before its close button.
   actions: NotesActions,
-  // A hook, called as the chat's header is drawn: how its button is for this chat.
+  // A hook, called as the chat's header is drawn: how its tile in the panel drawer is for this chat.
   useButton: ({ chat }) => {
     const count = useCount(chat.id);
     return { hidden: false, live: false, title: count ? `Notes (${count})` : "Notes" };
@@ -404,9 +405,15 @@ portal.slots.register("chat.panel", {
 });
 ```
 
-`useButton` may return `hidden` (no button until there is something to open:
-the subagent extension's Subagents button is like this), `live` (a dot that
-says something in it is running) and `title`.
+A chat's panels are listed in its panel drawer, the **+** in its header, each
+a tile with its `icon` and `title`, in the slot's order, after a row of those
+opened from it last. `useButton` may return `hidden` (not listed until there is
+something to open: the subagent extension's Subagents panel is like this; one
+that is open is listed all the same, and one the person pinned stays in the
+drawer, with no button in the header), `live` (a dot on its tile, and on the
+drawer's button while the panel is shut, that says something in it is running)
+and `title` (what its tile says when pointed at). A panel the person pinned has
+a button of its own in the header too, which `useButton` says the same of.
 
 `bleed: true` is for a panel whose body is filled by what it draws, a frame or
 another program's screen, as the browser's is: its body is black from edge to
@@ -486,6 +493,7 @@ portal.slots.register("chat.tool", {
   component: PictureCall,
   tile: (props) => h(PictureCall, { ...props, compact: true }),
   describe: (call) => ({ label: portal.t("Making a picture"), detail: String(call.input.prompt ?? "") }),
+  shows: true,
 });
 ```
 
@@ -495,6 +503,16 @@ that says how it stands (`ui.ImagePreview` takes `compact` for that size), and
 in place of the portal's words for a tool it does not know ("Using make
 picture"). Media's cards say "Making a picture" and what it is of. A card with
 nothing of its own to draw but those words can return `card` as it is.
+
+The conversation folds each run of the agent's reasoning and tool calls into
+one group, which shows the newest of them under its count while the agent is
+at it, and only its count once the run is over, until it is opened. `shows: true`
+says what you draw of a call is there for the person to see, like the picture
+above, not a step of the agent's work: each call of the tool stands on its own
+from when it starts, as a reply does, and the steps around it fold into a group
+before it and another after. Leave it out for a card that only words a call or
+sums up what it did: that call is folded with the others. A call that gave the
+person files, and one whose result the guard flagged, always stand on their own.
 
 ### An action on a call's card
 
@@ -559,6 +577,15 @@ chat and the models the menu lists. The menu draws it as it opens, so fetch
 what it shows with the chat (a [`chat.background`](#a-part-that-only-listens)
 entry), not then: a row that arrives a moment later pushes the menu about.
 
+**The effort menu** (`chat.effort.menu`) has a row of yours at its bottom, under
+the thinking level: something of the chat's that is set beside how hard it
+works, and apart from it, as the subagent extension's Swarm is. Its `mark` is
+drawn just after the effort pill, so that what the row set is seen with the
+menu closed; it draws nothing while there is nothing to say. With a row of
+anyone's there, the pill opens the menu for every model: one that only switches
+thinking on or off has that switch in the menu, above the rows, and one with a
+single level has the rows alone.
+
 `ui.Transcript` draws a conversation from its events as the chat draws its own
 — what was asked, the replies and their thinking, each call on its card,
 compactions — for one that runs beside the chat, such as a subagent's. Hand it
@@ -578,7 +605,7 @@ behaves beside the portal's own windows:
   of commands the agent ran, say, from `portal.chats.use`.
 - `useButton(props)`: a hook, called as the toolbar is drawn, while the window
   is open too (it has no button then): how the window's button is for this
-  chat, as a panel's `useButton` says it in the chat's header. `hidden` leaves
+  chat, as a panel's `useButton` says it in the chat's panel drawer. `hidden` leaves
   the button out while the window is closed (no button
   until there is something to see: the browser's is there only while a browser
   runs), `live` puts a dot on it that says something in it is running, and
@@ -1915,35 +1942,29 @@ container.
 
 An extension whose tools are an MCP server's (a service of its own that speaks
 MCP, say) writes the server into pi's mcp.json with `portal.mcp.set`.
-pi-mcp-adapter then makes its tools the chats', named `<server>_<tool>`, and
+pi then makes its tools the chats', named `mcp__<server>__<tool>`, and
 they are switched in Settings → MCP and Settings → Tools as any server's are.
 
 ```js
 // Switched on from the extension's own page.
-await portal.mcp.set("notes", { url: "http://127.0.0.1:3900/mcp", lifecycle: "lazy", directTools: true }, { trusted: true });
-portal.mcp.get("notes");   // { entry: { url: …, lifecycle: "lazy", directTools: true }, on: true }
+await portal.mcp.set("notes", { url: "http://127.0.0.1:3900/mcp" }, { trusted: true, direct: true });
+portal.mcp.get("notes");   // { entry: { url: … }, on: true, approve: [] }
 // Switched off.
 await portal.mcp.set("notes", undefined);
 ```
 
-- `get(name)` is the server of that name, `{ entry, on }`, or nothing where
+- `get(name)` is the server of that name, `{ entry, on, approve }`, or nothing where
   there is none or the file cannot be read. `on` says the chats have its tools
-  now: it is there, not switched off (`disabled`), and pi-mcp-adapter is
-  installed and on. The file is read again only when it, or pi's settings,
-  changed, so `get` can be asked each time a prompt is built. `entry` is a
-  copy.
+  now: it is there, and not switched off (`enabled: false`) or hidden
+  (`exposure: "hidden"`). The file is read each time, which is quick, so `get`
+  can be asked each time a prompt is built. `entry` is a copy.
 - `set(name, entry)` writes the entry in place of what is there under that
   name; to keep what the person added to it by hand, read it with `get` first.
   The file is for the portal's user alone (mode 0600), as an entry may hold a
-  token. Writing an entry installs pi-mcp-adapter, in the version the portal
-  pins, where it is not installed, and switches it on where it is off.
-  `set(name, undefined)` removes the server. Either way the open chats are
-  loaded again, as `chats.reload` does, to have the change, and `set` answers
-  what that does: `{ reloaded, waiting }`, for a page that says how many chats
-  have it now and how many at their next step. Installing the
-  adapter waits for the server halves to follow what is installed, this one's
-  start among them: call `set` when the person switches the server on, not
-  while the half starts.
+  token. `set(name, undefined)` removes the server. Either way the open chats
+  are loaded again, as `chats.reload` does, to have the change, and `set`
+  answers what that does: `{ reloaded, waiting }`, for a page that says how many
+  chats have it now and how many at their next step.
 - `trusted: true` says the person counts what its tools return as their own
   words, which the guard then neither wraps nor checks (see
   [Prompt injection](/guide/security#marking-untrusted-output)). The name is
@@ -1952,10 +1973,38 @@ await portal.mcp.set("notes", undefined);
   person's word on its page. `set(name, undefined)` takes the name out of the
   trusted servers again: Settings → Guard lists only the servers there are, and
   a server given that name later has to be trusted anew.
+- `direct: true` says the server's tools are to be in the model's list from the
+  start, not found through `tool_search`: a `direct` mark on the server in
+  Settings → Tools, which the person can change and which is not set where they
+  have set a mark already. For a server whose tools the agent has to have at hand,
+  such as its memory. Removing the server takes the mark away.
+- `approve` is a list of patterns of the server's own tool names, `*` for any
+  characters (`["send_*", "delete_mail"]`): every call of a tool that matches
+  (`mcp__<server>__<tool>`) is put to the person before it runs, which pi itself
+  does not do (Nextcloud asks it for what goes out to other people). It holds in
+  every path of a call: by name, through `tool_search`, from a script, in a
+  subagent's chat. The person answers in the chat; where nobody can (a chat nobody
+  attends, a routine's run, somebody who is not the primary user) the call is
+  refused. The patterns are kept by the portal and not in mcp.json, so the file stays
+  pi's alone: each `set` replaces them, `set(name, entry)` without `approve` (or with
+  `[]`) and `set(name, undefined)` drop them, and so does a server's removal from
+  Settings → MCP, so a server given that name later is not asked about by an old list.
+  `get(name).approve` says what is stored, and the server's row in Settings → MCP
+  shows it, read only (see [Calls that ask you first](/guide/mcp#calls-that-ask-you-first)).
+  An `approveTools` in the entry, the old adapter's key, which pi does not read, is
+  rejected with this option named, and so is an `approve` in the entry (the option is
+  beside the entry, not in it). The question shows the call with all its arguments (a
+  long text is cut by itself, so every key shows). A pattern is the server's own tool
+  name: `mcp__<server>__send_mail` and `<server>/send_mail` are rejected, they would never
+  match. Any extension can write any server's name, so a `set` that leaves `approve` out
+  drops what another wrote: pass it again whenever you write a server that has it (the
+  portal logs a change or drop of patterns that were there).
 - It rejects while mcp.json cannot be read, which is the person's to fix in
   Settings → MCP (nothing is written over it), for a name that is not letters,
-  digits, dots, dashes and underscores, and for an entry the adapter would not
-  take: one with none, or more than one, of `url`, `command` and `socket`.
+  digits, dashes and underscores, and for an entry pi would not take (pi's own
+  check, whose message is the rejection's): one that has neither a `command` nor
+  a `url`, an `args` that is not a list, a `timeout` that is not a positive
+  number, and so on; and for an `approve` that is not a list of texts.
 
 Understory (`extensions/understory`) writes its server so, trusted, when it is
 switched on from its page in Settings.
@@ -3132,10 +3181,10 @@ It is installed by name in Settings → Extensions → Discover:
 | git | `git:github.com/<owner>/<repo>@<tag>`, or its `https://` URL | Committed built: pi clones it and installs its `dependencies`, not its `devDependencies`, and does not build it |
 | A folder on the server | Its path | Built there |
 
-The package is released with the portal and has its version: 0.2.0 is what
-Pithagoras 0.2.0 gives an extension. The portal stays on 0.x while this
+The package is released with the portal and has its version: 0.3.0 is what
+Pithagoras 0.3.0 gives an extension. The portal stays on 0.x while this
 interface still changes, and a 0.x minor version may break an extension, so an
-extension depends on `"^0.2.0"`, which takes 0.2.1 and not 0.3.0. `version` on
+extension depends on `"^0.3.0"`, which takes 0.3.1 and not 0.4.0. `version` on
 the `portal` an extension is given, `1`, is not the package's version: it is
 the version of the interface the portal loads an extension with, raised only
 when something an extension relies on changes.
